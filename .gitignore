@@ -2,3 +2,5 @@
 !.gitignore
 !README.md
 !优题库.html
+!libs/
+!libs/**
