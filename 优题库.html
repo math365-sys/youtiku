@@ -114,6 +114,23 @@ textarea{resize:vertical;min-height:70px}
 .pill.status-待确认{background:var(--warn-soft);border-color:#f8dca8;color:#b45309}
 .pill.status-确定{background:var(--ok-soft);border-color:#bfe8d7;color:#047857}
 .pill.status-无法识别{background:#fee2e2;border-color:#fecaca;color:#b91c1c}
+/* ===== 题库分页条 ===== */
+.pager,.pager-compact{display:flex;align-items:center;justify-content:center;gap:10px 16px;flex-wrap:wrap;padding:11px 14px;margin:12px 0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.pager-compact{justify-content:space-between;margin:0 0 10px}
+.pg-info{color:var(--muted);font-size:12.5px;white-space:nowrap}
+.pg-info b{color:var(--ink);font-variant-numeric:tabular-nums}
+.pg-nav{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:center}
+.pg-btn{min-width:32px;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font-size:12.5px;line-height:1}
+.pg-btn:hover:not(:disabled){border-color:var(--brand-line);background:var(--brand-soft);color:var(--brand)}
+.pg-btn.active{background:linear-gradient(135deg,var(--brand-2),var(--brand));border-color:var(--brand);color:#fff;font-weight:700;box-shadow:0 2px 8px rgba(37,99,235,.25)}
+.pg-btn:disabled{opacity:.4;cursor:not-allowed}
+.pg-dots{color:var(--muted);padding:0 2px;user-select:none}
+.pg-jump{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.pg-jump select,.pg-jump input{height:30px;border:1px solid var(--line);border-radius:8px;background:#fcfdff;color:var(--ink);padding:0 8px;font-size:12.5px}
+.pg-jump input{width:58px;text-align:center}
+.pg-jump select:focus,.pg-jump input:focus{border-color:var(--brand);outline:none;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+@media (max-width:640px){.pager,.pager-compact{gap:8px;padding:10px}.pg-btn{min-width:28px;padding:0 7px}}
+@media print{.pager,.pager-compact{display:none!important}}
 .qcard{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:15px 18px;margin-bottom:10px;box-shadow:var(--shadow);transition:border-color .16s,box-shadow .16s}
 .qcard:hover{border-color:#ccdcff;box-shadow:0 3px 14px rgba(37,99,235,.08)}
 .qhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
@@ -1152,14 +1169,57 @@ function renderTree(list){
   }
   return nodeHtml(root,0);
 }
-function fillTreeBucket(el){
-  const n=treeBuckets[el.dataset.treeLazy];if(!n||el.dataset.done)return;
-  el.dataset.done='1';el.innerHTML=n.items.map(qcardHtml).join('');
+const TREE_BUCKET_LIMIT=12;                // 树视图单个节点默认先渲染 12 题，余下点按钮再展开
+function fillTreeBucket(el,force){
+  const n=treeBuckets[el.dataset.treeLazy];if(!n)return;
+  if(el.dataset.done&&!force)return;
+  el.dataset.done='1';
+  const all=n.items,lim=(force||el.dataset.all==='1')?all.length:Math.min(all.length,TREE_BUCKET_LIMIT);
+  el.innerHTML=all.slice(0,lim).map(qcardHtml).join('')+
+    (all.length>lim?'<div class="row" style="justify-content:center;margin:4px 0 8px"><button class="sm" data-morebucket="1">展开本节点余下 '+(all.length-lim)+' 题</button></div>':'');
 }
-const PAGE_SIZE=24;
-let bankLimit=PAGE_SIZE,bankView='list';
+const PAGE_SIZE=12;                        // 每页题数：一页只渲染 12 道题卡，翻页快、不占内存
+const PAGE_SIZES=[12,24,48];               // 可选「每页条数」
+let bankPage=1,bankPageSize=PAGE_SIZE,bankView='list',lastListTotal=0;
+function bankPages(total){return Math.max(1,Math.ceil(total/bankPageSize));}
+function pageNums(cur,pages){
+  if(pages<=7)return Array.from({length:pages},(_,i)=>i+1);
+  const out=[1];let lo=Math.max(2,cur-1),hi=Math.min(pages-1,cur+1);
+  if(lo>2)out.push('…');
+  for(let i=lo;i<=hi;i++)out.push(i);
+  if(hi<pages-1)out.push('…');
+  out.push(pages);
+  return out;
+}
+function pagerHtml(total){
+  const pages=bankPages(total),atFirst=bankPage<=1,atLast=bankPage>=pages;
+  const nums=pageNums(bankPage,pages).map(n=>n==='…'?'<span class="pg-dots">…</span>':
+    '<button class="pg-btn'+(n===bankPage?' active':'')+'" data-page="'+n+'"'+(n===bankPage?' aria-current="page"':'')+'>'+n+'</button>').join('');
+  return '<div class="pager no-print" role="navigation" aria-label="题目分页">'+
+    '<span class="pg-info">共 <b>'+total+'</b> 题 · 第 <b>'+bankPage+'</b> / '+pages+' 页</span>'+
+    '<div class="pg-nav">'+
+      '<button class="pg-btn" data-page="1"'+(atFirst?' disabled':'')+'>« 首页</button>'+
+      '<button class="pg-btn" data-page="'+(bankPage-1)+'"'+(atFirst?' disabled':'')+'>‹ 上一页</button>'+
+      nums+
+      '<button class="pg-btn" data-page="'+(bankPage+1)+'"'+(atLast?' disabled':'')+'>下一页 ›</button>'+
+      '<button class="pg-btn" data-page="'+pages+'"'+(atLast?' disabled':'')+'>末页 »</button>'+
+    '</div>'+
+    '<span class="pg-jump">每页 <select data-pgsize>'+PAGE_SIZES.map(n=>'<option value="'+n+'"'+(n===bankPageSize?' selected':'')+'>'+n+'</option>').join('')+'</select> 题'+
+      ' · 跳到 <input data-pgjump type="number" min="1" max="'+pages+'" value="'+bankPage+'"> 页'+
+      ' <button class="pg-btn" data-pggo>确定</button></span>'+
+  '</div>';
+}
+function gotoBankPage(n){
+  const p=Math.min(Math.max(1,n|0),bankPages(lastListTotal));
+  if(p===bankPage)return;
+  bankPage=p;renderList();
+  const el=document.getElementById('qList');
+  if(el){const top=el.getBoundingClientRect().top;
+    if(top<0)window.scrollTo({top:top+window.scrollY-12,behavior:'smooth'});}
+}
 function renderList(){
   const list=filtered(),qList=document.getElementById('qList'),treeView=document.getElementById('treeView');
+  lastListTotal=list.length;
   if(bankView==='tree'){
     qList.innerHTML='';qList.style.display='none';
     treeView.style.display='block';treeView.innerHTML=renderTree(list);
@@ -1171,14 +1231,19 @@ function renderList(){
   }
   treeView.innerHTML='';treeView.style.display='none';
   qList.style.display='block';
-  const shown=list.slice(0,bankLimit);
-  let html=shown.length?shown.map(qcardHtml).join(''):'<div class="empty">没有符合条件的题目</div>';
-  if(list.length>shown.length){
-    html+='<div class="row" style="justify-content:center;margin:14px 0;gap:10px">'+
-      '<button class="primary sm" id="btnMoreQuestions">加载更多（已显示 '+shown.length+' / '+list.length+' 题）</button>'+
-      '<button class="sm" id="btnAllQuestions">一次显示全部 '+list.length+' 题</button></div>';
-  }
-  qList.innerHTML=html;
+  const total=list.length,pages=bankPages(total);
+  if(bankPage>pages)bankPage=pages;
+  if(bankPage<1)bankPage=1;
+  const start=(bankPage-1)*bankPageSize,shown=list.slice(start,start+bankPageSize);
+  if(!shown.length){qList.innerHTML='<div class="empty">没有符合条件的题目</div>';return;}
+  const allN=state.questions.length;
+  const info='共 <b>'+total+'</b> 题'+(total<allN?'（全库 '+allN+' 题）':'')+(pages>1?' · 第 <b>'+bankPage+'</b> / '+pages+' 页':'');
+  const compact='<div class="pager-compact no-print"><span class="pg-info">'+info+'</span>'+
+    (pages>1?'<div class="pg-nav">'+
+      '<button class="pg-btn" data-page="'+(bankPage-1)+'"'+(bankPage<=1?' disabled':'')+'>‹ 上一页</button>'+
+      '<button class="pg-btn" data-page="'+(bankPage+1)+'"'+(bankPage>=pages?' disabled':'')+'>下一页 ›</button></div>':'')+
+  '</div>';
+  qList.innerHTML=compact+shown.map(qcardHtml).join('')+(pages>1?pagerHtml(total):'');
   if(document.querySelector('script[type="text/tikz"]'))triggerTikz();
 }
 function renderStats(){
@@ -1997,10 +2062,10 @@ document.querySelectorAll('[data-kpi]').forEach(el=>{
   });
 });
 ['fChapter','fKnowledge','fType','fDiff','fStatus','fKeyword'].forEach(id=>{
-  const el=document.getElementById(id);el.addEventListener(id==='fKeyword'?'input':'change',()=>{bankLimit=PAGE_SIZE;renderList();});
+  const el=document.getElementById(id);el.addEventListener(id==='fKeyword'?'input':'change',()=>{bankPage=1;renderList();});
 });
 document.getElementById('btnResetFilter').onclick=()=>{
-  ['fChapter','fKnowledge','fType','fDiff','fStatus','fKeyword'].forEach(id=>document.getElementById(id).value='');bankLimit=PAGE_SIZE;renderList();
+  ['fChapter','fKnowledge','fType','fDiff','fStatus','fKeyword'].forEach(id=>document.getElementById(id).value='');bankPage=1;renderList();
 };
 function bindCardActions(containerId){
   document.getElementById(containerId).addEventListener('click',e=>{
@@ -2034,11 +2099,28 @@ function bindCardActions(containerId){
 }
 bindCardActions('qList');bindCardActions('treeView');
 document.getElementById('qList').addEventListener('click',e=>{
-  if(e.target.id==='btnMoreQuestions'){bankLimit+=PAGE_SIZE;renderList();}
-  else if(e.target.id==='btnAllQuestions'){bankLimit=1e9;renderList();}
+  const pb=e.target.closest('[data-page]');
+  if(pb){if(pb.disabled)return;gotoBankPage(+pb.dataset.page);return;}
+  if(e.target.closest('[data-pggo]')){
+    const box=e.target.closest('.pager'),inp=box&&box.querySelector('[data-pgjump]');
+    if(inp){const n=parseInt(inp.value,10);if(!isNaN(n))gotoBankPage(n);}
+  }
+});
+document.getElementById('qList').addEventListener('change',e=>{
+  if(e.target.matches('[data-pgsize]')){bankPageSize=+e.target.value||PAGE_SIZE;bankPage=1;renderList();}
+});
+document.getElementById('qList').addEventListener('keydown',e=>{
+  if(e.target.matches('[data-pgjump]')&&e.key==='Enter'){
+    const n=parseInt(e.target.value,10);if(!isNaN(n))gotoBankPage(n);
+  }
+});
+document.getElementById('treeView').addEventListener('click',e=>{
+  const b=e.target.closest('[data-morebucket]');if(!b)return;
+  const host=b.closest('.tree-leaves');if(!host)return;
+  host.dataset.all='1';fillTreeBucket(host,true);
 });
 document.getElementById('treeView').addEventListener('toggle',e=>{
-  const d=e.target;if(d&&d.tagName==='DETAILS')d.querySelectorAll('[data-tree-lazy]').forEach(fillTreeBucket);
+  const d=e.target;if(d&&d.tagName==='DETAILS')d.querySelectorAll('[data-tree-lazy]').forEach(el=>fillTreeBucket(el));
 },true);
 document.getElementById('btnDupScan').onclick=()=>{
   const g=renderDupPanel();
