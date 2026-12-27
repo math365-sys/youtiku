@@ -5,9 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>优题库 · 个人题库工作台</title>
 <link rel="stylesheet" href="libs/katex/katex.min.css">
-<script defer src="libs/katex/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
+<script src="libs/katex/katex.min.js"></script>
 <style>
 :root{
   --bg:#f3f5f9; --panel:#fff; --ink:#172033; --muted:#66748c; --line:#e5eaf3;
@@ -820,10 +818,13 @@ function markBackup(){
 }
 function backupLabel(){try{return localStorage.getItem(BACKUP_KEY)||'未备份';}catch(e){return '未备份';}}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+const _mathCache=new Map();
 function mathHtml(s){
   const txt=String(s==null?'':s);
+  if(!txt)return '';
+  const hit=_mathCache.get(txt);if(hit!==undefined)return hit;
   const parts=txt.split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g);
-  return parts.map(p=>{
+  const out=parts.map(p=>{
     if(/^\$\$/.test(p)&&/^\$\$[\s\S]+\$\$$/.test(p)){
       const raw=p.slice(2,-2);
       return window.katex?'<span class="math-d">'+window.katex.renderToString(raw,{displayMode:true,throwOnError:false})+'</span>':'<code>'+esc(p)+'</code>';
@@ -835,6 +836,9 @@ function mathHtml(s){
     // 兜底：公式定界符外漏出的排版控制符按空格显示，避免原样露出 \quad
     return esc(p).replace(/\\qquad\b/g,'\u3000\u3000\u3000').replace(/\\quad\b/g,'\u3000\u3000');
   }).join('');
+  if(_mathCache.size>6000)_mathCache.clear();
+  _mathCache.set(txt,out);
+  return out;
 }
 function mdLite(s){
   return mathHtml(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>');
@@ -1117,34 +1121,64 @@ function qcardHtml(q){
     '<button class="sm" data-act="basket">'+(inB?'移出备课篮':'加入备课篮')+'</button>'+
     '<button class="sm" data-act="similar">找相似题</button>'+
     '<button class="sm danger" data-act="del">删除</button></div>'+
-    '<div class="qdetail"><div class="lbl">答案</div><div>'+mdLite(q.answer||'原资料未提供')+'</div>'+
-    '<div class="lbl">解析</div><div>'+(q.analysis?mdLite(q.analysis):'<span class="hint">原资料未提供</span>')+'</div>'+
-    (q.note?'<div class="lbl">复核备注</div><div>'+mdLite(q.note)+'</div>':'')+'</div></div>';
+    '<div class="qdetail" data-detail="pending"></div></div>';
 }
+function detailHtml(q){
+  return '<div class="lbl">答案</div><div>'+mdLite(q.answer||'原资料未提供')+'</div>'+
+    '<div class="lbl">解析</div><div>'+(q.analysis?mdLite(q.analysis):'<span class="hint">原资料未提供</span>')+'</div>'+
+    (q.note?'<div class="lbl">复核备注</div><div>'+mdLite(q.note)+'</div>':'');
+}
+let treeBuckets={};
 function renderTree(list){
   if(!list.length)return '<div class="empty">没有符合条件的题目</div>';
-  const root={children:{},items:[]};
+  treeBuckets={};
+  const root={children:{},items:[],key:'__root'};
   list.forEach(q=>{
     const path=kPath(q);let node=root;
     path.forEach((seg,i)=>{
-      node.children[seg]=node.children[seg]||{name:seg,count:0,children:{},items:[],path:path.slice(0,i+1)};
+      const k=node.key+'/'+seg;
+      node.children[seg]=node.children[seg]||{name:seg,count:0,children:{},items:[],path:path.slice(0,i+1),key:k};
       node=node.children[seg];node.count++;
     });
     node.items.push(q);
   });
+  (function reg(n){treeBuckets[n.key]=n;Object.values(n.children).forEach(reg);})(root);
   function nodeHtml(n,depth){
     const sub=Object.values(n.children).map(c=>nodeHtml(c,depth+1)).join('');
-    const items=n.items.length?'<div class="tree-leaves">'+n.items.map(qcardHtml).join('')+'</div>':'';
+    const items=n.items.length?'<div class="tree-leaves" data-tree-lazy="'+esc(n.key)+'"></div>':'';
     if(depth===0)return '<div class="tree-leaves">'+sub+(n.items?'<div class="tree-node"><div class="tree-head" data-jRoot="1">未分类（'+n.items.length+' 题）</div><div class="tree-children">'+items+'</div></div>':'')+'</div>';
-    return '<details class="tree-node" open><summary class="tree-head"><span>'+esc(n.name)+'</span><span class="pill">'+n.count+' 题</span><span class="hint">'+esc(n.path.join(' › '))+'</span></summary>'+
+    return '<details class="tree-node"><summary class="tree-head"><span>'+esc(n.name)+'</span><span class="pill">'+n.count+' 题</span><span class="hint">'+esc(n.path.join(' › '))+'</span></summary>'+
       '<div class="tree-children">'+sub+items+'</div></details>';
   }
   return nodeHtml(root,0);
 }
+function fillTreeBucket(el){
+  const n=treeBuckets[el.dataset.treeLazy];if(!n||el.dataset.done)return;
+  el.dataset.done='1';el.innerHTML=n.items.map(qcardHtml).join('');
+}
+const PAGE_SIZE=24;
+let bankLimit=PAGE_SIZE,bankView='list';
 function renderList(){
-  const list=filtered();
-  document.getElementById('qList').innerHTML=list.length?list.map(qcardHtml).join(''):'<div class="empty">没有符合条件的题目</div>';
-  document.getElementById('treeView').innerHTML=renderTree(list);
+  const list=filtered(),qList=document.getElementById('qList'),treeView=document.getElementById('treeView');
+  if(bankView==='tree'){
+    qList.innerHTML='';qList.style.display='none';
+    treeView.style.display='block';treeView.innerHTML=renderTree(list);
+    treeView.querySelectorAll('[data-tree-lazy]').forEach(el=>{
+      const d=el.closest('details');if(!d||d.open)fillTreeBucket(el);
+    });
+    if(document.querySelector('script[type="text/tikz"]'))triggerTikz();
+    return;
+  }
+  treeView.innerHTML='';treeView.style.display='none';
+  qList.style.display='block';
+  const shown=list.slice(0,bankLimit);
+  let html=shown.length?shown.map(qcardHtml).join(''):'<div class="empty">没有符合条件的题目</div>';
+  if(list.length>shown.length){
+    html+='<div class="row" style="justify-content:center;margin:14px 0;gap:10px">'+
+      '<button class="primary sm" id="btnMoreQuestions">加载更多（已显示 '+shown.length+' / '+list.length+' 题）</button>'+
+      '<button class="sm" id="btnAllQuestions">一次显示全部 '+list.length+' 题</button></div>';
+  }
+  qList.innerHTML=html;
   if(document.querySelector('script[type="text/tikz"]'))triggerTikz();
 }
 function renderStats(){
@@ -1963,16 +1997,23 @@ document.querySelectorAll('[data-kpi]').forEach(el=>{
   });
 });
 ['fChapter','fKnowledge','fType','fDiff','fStatus','fKeyword'].forEach(id=>{
-  const el=document.getElementById(id);el.addEventListener(id==='fKeyword'?'input':'change',renderList);
+  const el=document.getElementById(id);el.addEventListener(id==='fKeyword'?'input':'change',()=>{bankLimit=PAGE_SIZE;renderList();});
 });
 document.getElementById('btnResetFilter').onclick=()=>{
-  ['fChapter','fKnowledge','fType','fDiff','fStatus','fKeyword'].forEach(id=>document.getElementById(id).value='');renderList();
+  ['fChapter','fKnowledge','fType','fDiff','fStatus','fKeyword'].forEach(id=>document.getElementById(id).value='');bankLimit=PAGE_SIZE;renderList();
 };
 function bindCardActions(containerId){
   document.getElementById(containerId).addEventListener('click',e=>{
   const btn=e.target.closest('button[data-act]');if(!btn)return;
   const card=btn.closest('.qcard'),id=card.dataset.id,act=btn.dataset.act;
-  if(act==='detail')card.querySelector('.qdetail').classList.toggle('open');
+  if(act==='detail'){
+    const d=card.querySelector('.qdetail');
+    if(d&&d.dataset.detail==='pending'){
+      const q=state.questions.find(x=>x.id===id);
+      if(q){d.innerHTML=detailHtml(q);d.dataset.detail='ready';}
+    }
+    if(d)d.classList.toggle('open');
+  }
   if(act==='edit')openModal(id);
   if(act==='basket'){
     const i=state.basket.indexOf(id);if(i>=0)state.basket.splice(i,1);else state.basket.push(id);
@@ -1992,6 +2033,13 @@ function bindCardActions(containerId){
 });
 }
 bindCardActions('qList');bindCardActions('treeView');
+document.getElementById('qList').addEventListener('click',e=>{
+  if(e.target.id==='btnMoreQuestions'){bankLimit+=PAGE_SIZE;renderList();}
+  else if(e.target.id==='btnAllQuestions'){bankLimit=1e9;renderList();}
+});
+document.getElementById('treeView').addEventListener('toggle',e=>{
+  const d=e.target;if(d&&d.tagName==='DETAILS')d.querySelectorAll('[data-tree-lazy]').forEach(fillTreeBucket);
+},true);
 document.getElementById('btnDupScan').onclick=()=>{
   const g=renderDupPanel();
   toast(g.length?'发现 '+g.length+' 组疑似重复题':'未发现重复题');
@@ -2019,9 +2067,8 @@ document.getElementById('simPanel').addEventListener('click',e=>{
 });
 document.querySelectorAll('[data-bview]').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('[data-bview]').forEach(x=>x.classList.remove('active'));b.classList.add('active');
-  const tree=b.dataset.bview==='tree';
-  document.getElementById('qList').style.display=tree?'none':'block';
-  document.getElementById('treeView').style.display=tree?'block':'none';
+  bankView=b.dataset.bview==='tree'?'tree':'list';
+  renderList();
 });
 document.getElementById('mImages').onchange=e=>{
   Array.from(e.target.files||[]).forEach(f=>{
@@ -2188,9 +2235,18 @@ function addFiles(files){
   });
   renderUploadList();
 }
+function ensureLib(key,src){
+  if(key==='pdfjs'&&window.pdfjsLib)return Promise.resolve();
+  if(key==='mammoth'&&window.mammoth)return Promise.resolve();
+  return new Promise((res,rej)=>{
+    const sc=document.createElement('script');sc.src=src;sc.onload=res;
+    sc.onerror=()=>rej(new Error('无法加载 '+src+'（需联网）'));document.head.appendChild(sc);
+  });
+}
 async function extractItem(it){
   const buf=await it.file.arrayBuffer();
   if(it.ext==='pdf'){
+    if(!window.pdfjsLib)await ensureLib('pdfjs','https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
     if(!window.pdfjsLib)throw new Error('pdf.js 未加载（需联网加载 CDN）');
     const doc=await window.pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise;
     it.pdfDoc=doc;it.pageCount=Math.min(doc.numPages,20);it.pages=[];
@@ -2200,6 +2256,7 @@ async function extractItem(it){
       it.pages.push({page:p,text:tc.items.map(x=>x.str||'').join(' ').replace(/\s+/g,' ').trim(),image:null});
     }
   }else if(it.ext==='docx'){
+    if(!window.mammoth)await ensureLib('mammoth','https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js');
     if(!window.mammoth)throw new Error('mammoth 未加载（需联网加载 CDN）');
     const html=(await window.mammoth.convertToHtml({arrayBuffer:buf},{convertImage:img=>img.read('base64').then(d=>({src:'data:'+(img.contentType||'image/png')+';base64,'+d}))})).value;
     const text=html.replace(/<img[^>]*>/g,'\n[图片]\n').replace(/<\/(p|div|tr|li|h\d)>/g,'\n').replace(/<[^>]+>/g,'').replace(/&nbsp;/g,' ').replace(/\n{3,}/g,'\n\n').trim();
@@ -2635,10 +2692,9 @@ function upgradeSeedAnalyses(){
 }
 // init
 upgradeSeedAnalyses();
-refreshSelects();renderList();renderStats();renderBasket();renderHome();renderAi();renderBackup();updateEngineUI();generateDoc();
+refreshSelects();renderList();renderStats();renderBasket();renderHome();renderAi();renderBackup();updateEngineUI();
 if(seeded)toast('优题库已载入今日题库 '+state.questions.length+' 题');
-// KaTeX / pdf.js / mammoth 使用 defer 加载，就绪后重渲染
-window.addEventListener('load',()=>{if(window.katex){renderList();generateDoc();}});
+// KaTeX 已在 head 同步加载，首屏一次渲染完成；pdf.js / mammoth 仅在上传对应格式时按需加载
 })();
 </script>
 </body>
