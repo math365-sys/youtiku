@@ -5,11 +5,14 @@
 ## 主要功能
 
 - **题库管理**：按章节 / 年级学科 / 来源组织题目，支持题干、答案、来源、复核备注全文搜索
-- **题目录入与解析**：粘贴讲义文本批量入库，可接 DeepSeek 做 AI 解析，结果进入「待复核队列」人工确认，坚持 **AI 解析 · 人工验证**
+- **LaTeX 公式**：本地 KaTeX 0.16.11，行内 `$...$` 与独立 `$$...$$` 断网正常显示
+- **TikZ 图形**：题目 `figure` 字段支持 `\begin{tikzpicture}...\end{tikzpicture}`，即写即看、矢量放大不糊；编辑弹窗内置三角形 / 圆与切线 / 坐标系 / 向量 / 角等模板
+- **上传图重绘为 TikZ**：编辑题目上传配图后，点每张图上的「重绘 TikZ」，调用视觉大模型照原图生成 TikZ 源码；左侧原图、右侧实时预览，教师核对无误再「采用并替换」，原图保留作对照
+- **题目录入与解析**：粘贴讲义文本批量入库，可接兼容 OpenAI 的视觉模型做 AI 解析，结果进入「待复核队列」人工确认，坚持 **AI 解析 · 人工验证**
 - **双向细目表**：按章节与题型统计题量分布，辅助组卷与命题
-- **备课篮**：把选题临时归入备课篮，一键生成课堂讲义
+- **备课篮与组卷**：一键生成课堂讲义、试卷与答题卡，支持导出 HTML / Markdown / LaTeX
+- **印刷级 PDF**：导出的 `.tex` 含完整 TikZ 源码，可用 `tools/tikz_build.py pdf` 在本机 TeX Live 编译为矢量印刷 PDF
 - **数据备份**：题库数据导出 / 导入，防止浏览器清理导致丢失
-- **数据统计**：题库规模、章节覆盖等概览
 
 ## 使用方式
 
@@ -17,13 +20,21 @@
 2. 用 Chrome / Edge 等现代浏览器打开 `优题库.html`
 3. 数据保存在浏览器本地（localStorage），换电脑或清理浏览器前请先导出备份
 
-> AI 解析功能需自行填写 API Key，仅保存在本机浏览器中，不会上传到任何服务器。请勿把你的 Key 提交到本仓库。
+> AI 解析与「上传图 → TikZ 重绘」需自行填写 Base URL、视觉模型 ID 与 API Key，仅保存在本机浏览器中。公式、TikZ 渲染与本地编译均不依赖网络。
+
+## 本地 TeX 工具（可选，需本机装 TeX Live）
+
+```bash
+python tools/tikz_build.py svg --code '\begin{tikzpicture}\draw (0,0)--(2,1);\end{tikzpicture}' --out a.svg
+python tools/tikz_build.py cache          # 给题库中带 TikZ 的题预编译 figureSvg 缓存，双击 HTML 秒开
+python tools/tikz_build.py pdf 导出文件.tex   # 编译为印刷级 PDF
+```
 
 ## 目录
 
 ```
-优题库.html       # 全部代码与页面，单文件应用
-libs/katex/       # KaTeX 0.16.11 公式渲染库（脚本 + 样式，字体已内联），断网也能正常显示公式
+优题库.html            # 全部代码与页面，单文件应用
+libs/katex/            # KaTeX 0.16.11（字体已内联），断网显示公式
+libs/tikzjax/          # TikZ 离线渲染引擎（wasm + TeX 数据包内联），断网即写即看
+tools/tikz_build.py    # 本机 TeX Live 编译 TikZ→SVG / .tex→PDF
 ```
-
-> 公式渲染走本地 `libs/katex`，不依赖外网；仅「AI 解析」和 PDF / Word 文件解析仍需联网。
